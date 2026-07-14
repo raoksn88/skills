@@ -62,41 +62,62 @@ async function hasSkillMd(dir: string): Promise<boolean> {
   }
 }
 
+function warnSkippedSkill(skillMdPath: string, reason: string): void {
+  console.warn(`⚠ Skipped ${skillMdPath} — ${reason}`);
+}
+
 export async function parseSkillMd(
   skillMdPath: string,
   options?: { includeInternal?: boolean }
 ): Promise<Skill | null> {
+  let content: string;
   try {
-    const content = await readFile(skillMdPath, 'utf-8');
-    const { data } = parseFrontmatter(content);
-
-    if (!data.name || !data.description) {
-      return null;
-    }
-
-    // Ensure name and description are strings (YAML can parse numbers, booleans, etc.)
-    if (typeof data.name !== 'string' || typeof data.description !== 'string') {
-      return null;
-    }
-
-    // Skip internal skills unless:
-    // 1. INSTALL_INTERNAL_SKILLS=1 is set, OR
-    // 2. includeInternal option is true (e.g., when user explicitly requests a skill)
-    const isInternal = data.metadata?.internal === true;
-    if (isInternal && !shouldInstallInternalSkills() && !options?.includeInternal) {
-      return null;
-    }
-
-    return {
-      name: sanitizeMetadata(data.name),
-      description: sanitizeMetadata(data.description),
-      path: dirname(skillMdPath),
-      rawContent: content,
-      metadata: data.metadata,
-    };
-  } catch {
+    content = await readFile(skillMdPath, 'utf-8');
+  } catch (err) {
+    warnSkippedSkill(skillMdPath, `failed to read file: ${(err as Error).message}`);
     return null;
   }
+
+  let data: Record<string, unknown>;
+  try {
+    ({ data } = parseFrontmatter(content));
+  } catch (err) {
+    warnSkippedSkill(skillMdPath, `YAML parse error: ${(err as Error).message}`);
+    return null;
+  }
+
+  if (!data.name || !data.description) {
+    const missing: string[] = [];
+    if (!data.name) missing.push('name');
+    if (!data.description) missing.push('description');
+    warnSkippedSkill(skillMdPath, `missing required frontmatter field(s): ${missing.join(', ')}`);
+    return null;
+  }
+
+  // Ensure name and description are strings (YAML can parse numbers, booleans, etc.)
+  if (typeof data.name !== 'string' || typeof data.description !== 'string') {
+    warnSkippedSkill(
+      skillMdPath,
+      `frontmatter "name" and "description" must be strings (got ${typeof data.name} and ${typeof data.description})`
+    );
+    return null;
+  }
+
+  // Skip internal skills unless:
+  // 1. INSTALL_INTERNAL_SKILLS=1 is set, OR
+  // 2. includeInternal option is true (e.g., when user explicitly requests a skill)
+  const isInternal = data.metadata?.internal === true;
+  if (isInternal && !shouldInstallInternalSkills() && !options?.includeInternal) {
+    return null;
+  }
+
+  return {
+    name: sanitizeMetadata(data.name),
+    description: sanitizeMetadata(data.description),
+    path: dirname(skillMdPath),
+    rawContent: content,
+    metadata: data.metadata,
+  };
 }
 
 async function findSkillDirs(dir: string, depth = 0, maxDepth = 5): Promise<string[]> {
